@@ -1,36 +1,133 @@
---[[---------------------------------------------------------
-	Spawn Menu
------------------------------------------------------------]]
-function GM:OnSpawnMenuOpen()
-end
 
-function GM:OnSpawnMenuClose()
-end
-
-concommand.Add( "+menu", function()
-	hook.Run( "OnSpawnMenuOpen" )
-end, nil, "Opens the spawnmenu", FCVAR_DONTRECORD )
-
-concommand.Add( "-menu", function()
-	if ( input.IsKeyTrapping() ) then return end
-	hook.Run( "OnSpawnMenuClose" )
-end, nil, "Closes the spawnmenu", FCVAR_DONTRECORD )
-
+include( "spawnmenu/spawnmenu.lua" )
 
 --[[---------------------------------------------------------
-	Context Menu
+	If false is returned then the spawn menu is never created.
+	This saves load times if your mod doesn't actually use the
+	spawn menu for any reason.
 -----------------------------------------------------------]]
-function GM:OnContextMenuOpen()
+function GM:SpawnMenuEnabled()
+	return true
 end
 
-function GM:OnContextMenuClose()
+--[[---------------------------------------------------------
+	Called when spawnmenu is trying to be opened.
+	Return false to dissallow it.
+-----------------------------------------------------------]]
+function GM:SpawnMenuOpen()
+	return LocalPlayer():IsAdmin()
 end
 
-concommand.Add( "+menu_context", function()
-	hook.Run( "OnContextMenuOpen" )
-end, nil, "Opens the context menu", FCVAR_DONTRECORD )
+function GM:SpawnMenuOpened()
 
-concommand.Add( "-menu_context", function()
-	if ( input.IsKeyTrapping() ) then return end
-	hook.Run( "OnContextMenuClose" )
-end, nil, "Closes the context menu", FCVAR_DONTRECORD )
+end
+
+function GM:SpawnMenuClosed()
+end
+
+function GM:SpawnMenuCreated(spawnmenu)
+end
+
+--[[---------------------------------------------------------
+	If false is returned then the context menu is never created.
+	This saves load times if your mod doesn't actually use the
+	context menu for any reason.
+-----------------------------------------------------------]]
+function GM:ContextMenuEnabled()
+	return true
+end
+
+--[[---------------------------------------------------------
+	Called when context menu is trying to be opened.
+	Return false to dissallow it.
+-----------------------------------------------------------]]
+function GM:ContextMenuOpen()
+	return LocalPlayer():IsAdmin()
+end
+
+function GM:ContextMenuOpened()
+
+end
+
+function GM:ContextMenuClosed()
+end
+
+function GM:ContextMenuCreated()
+end
+
+--[[---------------------------------------------------------
+	Backwards compatibility. Do Not Use!!!
+-----------------------------------------------------------]]
+function GM:GetSpawnmenuTools( name )
+	return spawnmenu.GetToolMenu( name )
+end
+
+--[[---------------------------------------------------------
+	Backwards compatibility. Do Not Use!!!
+-----------------------------------------------------------]]
+function GM:AddSTOOL( category, itemname, text, command, controls, cpanelfunction )
+	self:AddToolmenuOption( "Main", category, itemname, text, command, controls, cpanelfunction )
+end
+
+function GM:PreReloadToolsMenu()
+end
+
+--[[---------------------------------------------------------
+	Don't hook or override this function.
+	Hook AddToolMenuTabs instead!
+-----------------------------------------------------------]]
+function GM:AddGamemodeToolMenuTabs()
+
+	-- This is named like this to force it to be the first tab
+	spawnmenu.AddToolTab( "Main",		"#spawnmenu.tools_tab", "icon16/wrench.png" )
+	spawnmenu.AddToolTab( "Utilities",	"#spawnmenu.utilities_tab", "icon16/page_white_wrench.png" )
+
+end
+
+--[[---------------------------------------------------------
+	Add your custom tabs here.
+-----------------------------------------------------------]]
+function GM:AddToolMenuTabs()
+
+	-- Hook me!
+
+end
+
+--[[---------------------------------------------------------
+	Add categories to your tabs
+-----------------------------------------------------------]]
+function GM:AddGamemodeToolMenuCategories()
+
+	spawnmenu.AddToolCategory( "Main", "Constraints",	"#spawnmenu.tools.constraints" )
+	spawnmenu.AddToolCategory( "Main", "Construction",	"#spawnmenu.tools.construction" )
+	spawnmenu.AddToolCategory( "Main", "Poser",			"#spawnmenu.tools.posing" )
+	spawnmenu.AddToolCategory( "Main", "Render",		"#spawnmenu.tools.render" )
+
+end
+
+--[[---------------------------------------------------------
+	Add categories to your tabs
+-----------------------------------------------------------]]
+function GM:AddToolMenuCategories()
+
+	-- Hook this function to add custom stuff
+
+end
+
+function GM:PopulateToolMenu()
+end
+
+function GM:PostReloadToolsMenu()
+end
+
+--[[---------------------------------------------------------
+	Add categories to your tabs
+-----------------------------------------------------------]]
+function GM:PopulatePropMenu()
+
+	-- This function makes the engine load the spawn menu text files.
+	-- We call it here so that any gamemodes not using the default
+	-- spawn menu can totally not call it.
+	spawnmenu.PopulateFromEngineTextFiles()
+
+end

@@ -1,9 +1,10 @@
 "deathmatch"
 {
 	"base"		"base"
-	"title"		"Orekhova Street"
-	"maps"		"gm"
+	"title"		"Улица Орехова"
+	"maps"		"^os_|^woowz_"
 	"menusystem"	"1"
+	"category"      "other"
 	
 	"settings"
 	{

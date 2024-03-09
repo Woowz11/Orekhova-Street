@@ -1,55 +1,109 @@
-
 --[[---------------------------------------------------------
 
-  This file should contain variables and functions that are
-   the same on both client and server.
+  Sandbox Gamemode
 
-  This file will get sent to the client - so don't add
-   anything to this file that you don't want them to be
-   able to see.
+  This is GMod's default gamemode
 
 -----------------------------------------------------------]]
 
-include( 'obj_player_extend.lua' )
+include( "player_extension.lua" )
+include( "persistence.lua" )
+include( "player_class/player_sandbox.lua" )
+include( "drive/drive_sandbox.lua" )
+include( "editor_player.lua" )
 
-include( 'gravitygun.lua' )
-include( 'player_shd.lua' )
-include( 'animations.lua' )
-include( 'player_class/player_default.lua' )
+--
+-- Make BaseClass available
+--
+DEFINE_BASECLASS( "gamemode_base" )
 
-GM.Name			= "Base Gamemode"
-GM.Author		= "Garry Newman"
-GM.Email		= "garrynewman@gmail.com"
-GM.Website		= "www.garry.tv"
-GM.TeamBased	= false
+GM.Name 	= "Улица Орехова"
+GM.Author 	= "Woowz11"
+
+--[[
+ Note: This is so that in addons you can do stuff like
+
+ if ( !GAMEMODE.IsSandboxDerived ) then return end
+
+--]]
+
+GM.IsSandboxDerived = true
+
+cleanup.Register( "props" )
+cleanup.Register( "ragdolls" )
+cleanup.Register( "effects" )
+cleanup.Register( "npcs" )
+cleanup.Register( "constraints" )
+cleanup.Register( "ropeconstraints" )
+cleanup.Register( "sents" )
+cleanup.Register( "vehicles" )
+
+
+local physgun_limited = CreateConVar( "physgun_limited", "0", FCVAR_REPLICATED )
 
 --[[---------------------------------------------------------
-   Name: gamemode:KeyPress( )
-   Desc: Player pressed a key (see IN enums)
+   Name: gamemode:CanTool( ply, trace, mode, tool, button )
+   Return true if the player is allowed to use this tool
 -----------------------------------------------------------]]
-function GM:KeyPress( player, key )
+function GM:CanTool( ply, trace, mode, tool, button )
+
+	-- The jeep spazzes out when applying something
+	-- todo: Find out what it's reacting badly to and change it in _physprops
+	if ( mode == "physprop" && trace.Entity:IsValid() && trace.Entity:GetClass() == "prop_vehicle_jeep" ) then
+		return false
+	end
+
+	-- If we have a toolsallowed table, check to make sure the toolmode is in it
+	if ( trace.Entity.m_tblToolsAllowed ) then
+
+		local vFound = false
+		for k, v in pairs( trace.Entity.m_tblToolsAllowed ) do
+			if ( mode == v ) then vFound = true end
+		end
+
+		if ( !vFound ) then return false end
+
+	end
+
+	-- Give the entity a chance to decide
+	if ( trace.Entity.CanTool ) then
+		return trace.Entity:CanTool( ply, trace, mode, tool, button )
+	end
+
+	return true
+
+end
+
+
+--[[---------------------------------------------------------
+   Name: gamemode:GravGunPunt( )
+   Desc: We're about to punt an entity (primary fire).
+		 Return true if we're allowed to.
+-----------------------------------------------------------]]
+function GM:GravGunPunt( ply, ent )
+
+	if ( ent:IsValid() && ent.GravGunPunt ) then
+		return ent:GravGunPunt( ply )
+	end
+
+	return BaseClass.GravGunPunt( self, ply, ent )
+
 end
 
 --[[---------------------------------------------------------
-   Name: gamemode:KeyRelease( )
-   Desc: Player released a key (see IN enums)
+   Name: gamemode:GravGunPickupAllowed( )
+   Desc: Return true if we're allowed to pickup entity
 -----------------------------------------------------------]]
-function GM:KeyRelease( player, key )
+function GM:GravGunPickupAllowed( ply, ent )
+
+	if ( ent:IsValid() && ent.GravGunPickupAllowed ) then
+		return ent:GravGunPickupAllowed( ply )
+	end
+
+	return BaseClass.GravGunPickupAllowed( self, ply, ent )
+
 end
 
---[[---------------------------------------------------------
-   Name: gamemode:PlayerConnect( )
-   Desc: Player has connects to the server (hasn't spawned)
------------------------------------------------------------]]
-function GM:PlayerConnect( name, address )
-end
-
---[[---------------------------------------------------------
-   Name: gamemode:PropBreak( )
-   Desc: Prop has been broken
------------------------------------------------------------]]
-function GM:PropBreak( attacker, prop )
-end
 
 --[[---------------------------------------------------------
    Name: gamemode:PhysgunPickup( )
@@ -57,209 +111,207 @@ end
 -----------------------------------------------------------]]
 function GM:PhysgunPickup( ply, ent )
 
-	-- Don't pick up players
-	if ( ent:GetClass() == "player" ) then return false end
+	-- Don't pick up persistent props
+	if ( ent:GetPersistent() && GetConVarString( "sbox_persist" ):Trim() != "" ) then return false end
+
+	if ( ent:IsValid() && ent.PhysgunPickup ) then
+		return ent:PhysgunPickup( ply )
+	end
+
+	-- Some entities specifically forbid physgun interaction
+	if ( ent.PhysgunDisabled ) then return false end
+
+	local EntClass = ent:GetClass()
+
+	-- Never pick up players
+	if ( EntClass == "player" ) then return false end
+
+	if ( physgun_limited:GetBool() ) then
+
+		if ( string.find( EntClass, "prop_dynamic" ) ) then return false end
+		if ( string.find( EntClass, "prop_door" ) ) then return false end
+
+		-- Don't move physboxes if the mapper logic says no
+		if ( EntClass == "func_physbox" && ent:HasSpawnFlags( SF_PHYSBOX_MOTIONDISABLED ) ) then return false  end
+
+		-- If the physics object is frozen by the mapper, don't allow us to move it.
+		if ( string.find( EntClass, "prop_" ) && ( ent:HasSpawnFlags( SF_PHYSPROP_MOTIONDISABLED ) || ent:HasSpawnFlags( SF_PHYSPROP_PREVENT_PICKUP ) ) ) then return false end
+
+		-- Allow physboxes, but get rid of all other func_'s (ladder etc)
+		if ( EntClass != "func_physbox" && string.find( EntClass, "func_" ) ) then return false end
+
+
+	end
+
+	if ( SERVER ) then
+
+		ply:SendHint( "PhysgunFreeze", 2 )
+		ply:SendHint( "PhysgunUse", 8 )
+
+	end
 
 	return true
+
 end
 
---[[---------------------------------------------------------
-   Name: gamemode:PhysgunDrop( )
-   Desc: Dropped an entity
------------------------------------------------------------]]
-function GM:PhysgunDrop( ply, ent )
-end
-
---[[---------------------------------------------------------
-   Name: Text to show in the server browser
------------------------------------------------------------]]
-function GM:GetGameDescription()
-	return self.Name
-end
-
---[[---------------------------------------------------------
-   Name: Saved
------------------------------------------------------------]]
-function GM:Saved()
-end
-
---[[---------------------------------------------------------
-   Name: Restored
------------------------------------------------------------]]
-function GM:Restored()
-end
-
---[[---------------------------------------------------------
-   Name: EntityRemoved
-   Desc: Called right before an entity is removed. Note that this
-   isn't going to be totally reliable on the client since the client
-   only knows about entities that it has had in its PVS.
------------------------------------------------------------]]
-function GM:EntityRemoved( ent )
-end
-
---[[---------------------------------------------------------
-   Name: Tick
-   Desc: Like Think except called every tick on both client and server
------------------------------------------------------------]]
-function GM:Tick()
-end
-
---[[---------------------------------------------------------
-   Name: OnEntityCreated
-   Desc: Called right after the Entity has been made visible to Lua
------------------------------------------------------------]]
-function GM:OnEntityCreated( Ent )
-end
 
 --[[---------------------------------------------------------
    Name: gamemode:EntityKeyValue( ent, key, value )
    Desc: Called when an entity has a keyvalue set
-		 Returning a string it will override the value
+	      Returning a string it will override the value
 -----------------------------------------------------------]]
 function GM:EntityKeyValue( ent, key, value )
-end
 
---[[---------------------------------------------------------
-   Name: gamemode:CreateTeams()
-   Desc: Note - HAS to be shared.
------------------------------------------------------------]]
-function GM:CreateTeams()
+	-- Physgun not allowed on this prop..
+	if ( key == "gmod_allowphysgun" && value == '0' ) then
+		ent.PhysgunDisabled = true
+	end
 
-	-- Don't do this if not teambased. But if it is teambased we
-	-- create a few teams here as an example. If you're making a teambased
-	-- gamemode you should override this function in your gamemode
-
-	if ( !GAMEMODE.TeamBased ) then return end
-
-	TEAM_BLUE = 1
-	team.SetUp( TEAM_BLUE, "Blue Team", Color( 0, 0, 255 ) )
-	team.SetSpawnPoint( TEAM_BLUE, "ai_hint" ) -- <-- This would be info_terrorist or some entity that is in your map
-
-	TEAM_ORANGE = 2
-	team.SetUp( TEAM_ORANGE, "Orange Team", Color( 255, 150, 0 ) )
-	team.SetSpawnPoint( TEAM_ORANGE, "sky_camera" ) -- <-- This would be info_terrorist or some entity that is in your map
-
-	TEAM_SEXY = 3
-	team.SetUp( TEAM_SEXY, "Sexy Team", Color( 255, 150, 150 ) )
-	team.SetSpawnPoint( TEAM_SEXY, "info_player_start" ) -- <-- This would be info_terrorist or some entity that is in your map
-
-	team.SetSpawnPoint( TEAM_SPECTATOR, "worldspawn" )
+	-- Prop has a list of tools that are allowed on it.
+	if ( key == "gmod_allowtools" ) then
+		ent.m_tblToolsAllowed = string.Explode( " ", value )
+	end
 
 end
 
 --[[---------------------------------------------------------
-   Name: gamemode:ShouldCollide( Ent1, Ent2 )
-   Desc: This should always return true unless you have
-		  a good reason for it not to.
+   Name: gamemode:PlayerNoClip( player, bool )
+   Desc: Player pressed the noclip key, return true if
+		  the player is allowed to noclip, false to block
 -----------------------------------------------------------]]
-function GM:ShouldCollide( Ent1, Ent2 )
+function GM:PlayerNoClip( pl, on )
+
+	-- Don't allow if player is in vehicle
+	if ( !IsValid( pl ) || pl:InVehicle() || !pl:Alive() ) then return false end
+
+	return (GetConVarNumber( "sbox_noclip" ) > 0) and pl:IsAdmin()
+
+end
+
+--[[---------------------------------------------------------
+   Name: gamemode:CanProperty( pl, property, ent )
+   Desc: Can the player do this property, to this entity?
+-----------------------------------------------------------]]
+function GM:CanProperty( pl, property, ent )
+
+	--
+	-- Always a chance some bastard got through
+	--
+	if ( !IsValid( ent ) ) then return false end
+
+
+	--
+	-- If we have a toolsallowed table, check to make sure the toolmode is in it
+	-- This is used by things like map entities
+	--
+	if ( ent.m_tblToolsAllowed ) then
+
+		local vFound = false
+		for k, v in pairs( ent.m_tblToolsAllowed ) do
+			if ( property == v ) then vFound = true end
+		end
+
+		if ( !vFound ) then return false end
+
+	end
+
+	--
+	-- Who can who bone manipulate?
+	--
+	if ( property == "bonemanipulate" ) then
+
+		if ( game.SinglePlayer() ) then return true end
+
+		if ( ent:IsNPC() ) then return GetConVarNumber( "sbox_bonemanip_npc" ) != 0 end
+		if ( ent:IsPlayer() ) then return GetConVarNumber( "sbox_bonemanip_player" ) != 0 end
+
+		return GetConVarNumber( "sbox_bonemanip_misc" ) != 0
+
+	end
+
+	--
+	-- Weapons can only be property'd if nobody is holding them
+	--
+	if ( ent:IsWeapon() and IsValid( ent:GetOwner() ) ) then
+		return false
+	end
+
+	-- Give the entity a chance to decide
+	if ( ent.CanProperty ) then
+		return ent:CanProperty( pl, property )
+	end
 
 	return true
 
 end
 
 --[[---------------------------------------------------------
-   Name: gamemode:Move
-   This basically overrides the NOCLIP, PLAYERMOVE movement stuff.
-   It's what actually performs the move.
-   Return true to not perform any default movement actions. (completely override)
+   Name: gamemode:CanDrive( pl, ent )
+   Desc: Return true to let the entity drive.
 -----------------------------------------------------------]]
-function GM:Move( ply, mv )
+function GM:CanDrive( pl, ent )
 
-	if ( drive.Move( ply, mv ) ) then return true end
-	if ( player_manager.RunClass( ply, "Move", mv ) ) then return true end
+	local classname = ent:GetClass();
+
+	--
+	-- Only let physics based NPCs be driven for now
+	--
+	if ( ent:IsNPC() ) then
+
+		if ( classname == "npc_cscanner" ) then return true end
+		if ( classname == "npc_clawscanner" ) then return true end
+		if ( classname == "npc_manhack" ) then return true end
+		if ( classname == "npc_turret_floor" ) then return true end
+		if ( classname == "npc_rollermine" ) then return true end
+
+		return false
+
+	end
+
+	if ( classname == "prop_dynamic" ) then return false end
+	if ( classname == "prop_door" ) then return false end
+
+	--
+	-- I'm guessing we'll find more things we don't want the player to fly around during development
+	--
+
+	return true
 
 end
 
---[[---------------------------------------------------------
--- Purpose: This is called pre player movement and copies all the data necessary
---          from the player for movement. Copy from the usercmd to move.
------------------------------------------------------------]]
-function GM:SetupMove( ply, mv, cmd )
-
-	if ( drive.StartMove( ply, mv, cmd ) ) then return true end
-	if ( player_manager.RunClass( ply, "StartMove", mv, cmd ) ) then return true end
-
-end
-
---[[---------------------------------------------------------
-   Name: gamemode:FinishMove( player, movedata )
------------------------------------------------------------]]
-function GM:FinishMove( ply, mv )
-
-	if ( drive.FinishMove( ply, mv ) ) then return true end
-	if ( player_manager.RunClass( ply, "FinishMove", mv ) ) then return true end
-
-end
-
---[[---------------------------------------------------------
-	Called after the player's think.
------------------------------------------------------------]]
-function GM:PlayerPostThink( ply )
-
-end
-
---[[---------------------------------------------------------
-	A player has started driving an entity
------------------------------------------------------------]]
-function GM:StartEntityDriving( ent, ply )
-
-	drive.Start( ply, ent )
-
-end
-
---[[---------------------------------------------------------
-	A player has stopped driving an entity
------------------------------------------------------------]]
-function GM:EndEntityDriving( ent, ply )
-
-	drive.End( ply, ent )
-
-end
 
 --[[---------------------------------------------------------
 	To update the player's animation during a drive
 -----------------------------------------------------------]]
 function GM:PlayerDriveAnimate( ply )
 
-end
+	local driving = ply:GetDrivingEntity()
+	if ( !IsValid( driving ) ) then return end
 
---[[---------------------------------------------------------
-	The gamemode has been reloaded
------------------------------------------------------------]]
-function GM:OnReloaded()
-end
+	ply:SetPlaybackRate( 1 )
+	ply:ResetSequence( ply:SelectWeightedSequence( ACT_HL2MP_IDLE_MAGIC ) )
 
-function GM:PreGamemodeLoaded()
-end
+	--
+	-- Work out the direction from the player to the entity, and set parameters
+	--
+	local DirToEnt = driving:GetPos() - ( ply:GetPos() + Vector( 0, 0, 50 ) )
+	local AimAng = DirToEnt:Angle()
 
-function GM:OnGamemodeLoaded()
-end
-
-function GM:PostGamemodeLoaded()
-end
-
---
--- Name: GM:OnViewModelChanged
--- Desc: Called when the player changes their weapon to another one - and their viewmodel model changes
--- Arg1: Entity|viewmodel|The viewmodel that is changing
--- Arg2: string|old|The old model
--- Arg3: string|new|The new model
--- Ret1:
---
-function GM:OnViewModelChanged( vm, old, new )
-
-	local ply = vm:GetOwner()
-	if ( IsValid( ply ) ) then
-		player_manager.RunClass( ply, "ViewModelChanged", vm, old, new )
+	if ( AimAng.p > 180 ) then
+		AimAng.p = AimAng.p - 360
 	end
 
-end
+	ply:SetPoseParameter( "aim_yaw",		0 )
+	ply:SetPoseParameter( "aim_pitch",		AimAng.p )
+	ply:SetPoseParameter( "move_x",			0 )
+	ply:SetPoseParameter( "move_y",			0 )
+	ply:SetPoseParameter( "move_yaw",		0 )
+	ply:SetPoseParameter( "move_scale",		0 )
 
---[[---------------------------------------------------------
-	Disable properties serverside for all non-sandbox derived gamemodes.
------------------------------------------------------------]]
-function GM:CanProperty( pl, property, ent )
-	return false
+	AimAng.p = 0;
+	AimAng.r = 0;
+
+	ply:SetRenderAngles( AimAng )
+	ply:SetEyeTarget( driving:GetPos() )
+
 end

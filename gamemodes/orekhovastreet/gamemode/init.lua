@@ -1,178 +1,173 @@
+--[[---------------------------------------------------------
+
+  Sandbox Gamemode
+
+  This is GMod's default gamemode
+
+-----------------------------------------------------------]]
+
+-- These files get sent to the client
+
+AddCSLuaFile( "cl_init.lua" )
+AddCSLuaFile( "cl_notice.lua" )
+AddCSLuaFile( "cl_search_models.lua" )
+AddCSLuaFile( "cl_spawnmenu.lua" )
+AddCSLuaFile( "cl_worldtips.lua" )
+AddCSLuaFile( "persistence.lua" )
+AddCSLuaFile( "player_extension.lua" )
+AddCSLuaFile( "shared.lua" )
+AddCSLuaFile( "gui/IconEditor.lua" )
 
 include( 'shared.lua' )
+include( 'commands.lua' )
 include( 'player.lua' )
-include( 'npc.lua' )
-include( 'variable_edit.lua' )
+include( 'spawnmenu/init.lua' )
+
+--
+-- Make BaseClass available
+--
+DEFINE_BASECLASS( "gamemode_base" )
 
 --[[---------------------------------------------------------
-	Name: gamemode:Initialize()
-	Desc: Called immediately after starting the gamemode
+	Name: gamemode:PlayerSpawn()
+	Desc: Called when a player spawns
 -----------------------------------------------------------]]
-function GM:Initialize()
+function GM:PlayerSpawn( pl, transiton )
+
+	player_manager.SetPlayerClass( pl, "player_sandbox" )
+
+	BaseClass.PlayerSpawn( self, pl, transiton )
+
 end
 
 --[[---------------------------------------------------------
-	Name: gamemode:InitPostEntity()
-	Desc: Called as soon as all map entities have been spawned
+	Name: gamemode:OnPhysgunFreeze( weapon, phys, ent, player )
+	Desc: The physgun wants to freeze a prop
 -----------------------------------------------------------]]
-function GM:InitPostEntity()
+function GM:OnPhysgunFreeze( weapon, phys, ent, ply )
+
+	-- Don't freeze persistent props (should already be frozen)
+	if ( ent:GetPersistent() && GetConVarString( "sbox_persist" ):Trim() != "" ) then return false end
+
+	BaseClass.OnPhysgunFreeze( self, weapon, phys, ent, ply )
+
+	ply:SendHint( "PhysgunUnfreeze", 0.3 )
+	ply:SuppressHint( "PhysgunFreeze" )
+
 end
 
 --[[---------------------------------------------------------
-	Name: gamemode:Think()
-	Desc: Called every frame
+	Name: gamemode:OnPhysgunReload( weapon, player )
+	Desc: The physgun wants to unfreeze
 -----------------------------------------------------------]]
-function GM:Think()
-end
+function GM:OnPhysgunReload( weapon, ply )
 
---[[---------------------------------------------------------
-	Name: gamemode:ShutDown()
-	Desc: Called when the Lua system is about to shut down
------------------------------------------------------------]]
-function GM:ShutDown()
-end
+	local num = ply:PhysgunUnfreeze()
 
---[[---------------------------------------------------------
-	Name: gamemode:DoPlayerDeath( )
-	Desc: Carries out actions when the player dies
------------------------------------------------------------]]
-function GM:DoPlayerDeath( ply, attacker, dmginfo )
-
-	ply:CreateRagdoll()
-
-	ply:AddDeaths( 1 )
-
-	if ( attacker:IsValid() && attacker:IsPlayer() ) then
-
-		if ( attacker == ply ) then
-			attacker:AddFrags( -1 )
-		else
-			attacker:AddFrags( 1 )
-		end
-
+	if ( num > 0 ) then
+		ply:SendLua( string.format( "GAMEMODE:UnfrozeObjects(%d)", num ) )
 	end
+
+	ply:SuppressHint( "PhysgunUnfreeze" )
 
 end
 
 --[[---------------------------------------------------------
 	Name: gamemode:PlayerShouldTakeDamage
 	Return true if this player should take damage from this attacker
+	Note: This is a shared function - the client will think they can
+		damage the players even though they can't. This just means the
+		prediction will show blood.
 -----------------------------------------------------------]]
 function GM:PlayerShouldTakeDamage( ply, attacker )
+
+	-- Global godmode, players can't be damaged in any way
+	if ( cvars.Bool( "sbox_godmode", false ) ) then return false end
+
+	-- No player vs player damage
+	if ( attacker:IsValid() && attacker:IsPlayer() && ply != attacker ) then
+		return cvars.Bool( "sbox_playershurtplayers", true )
+	end
+
+	-- Default, let the player be hurt
 	return true
+
 end
 
 --[[---------------------------------------------------------
-	Name: gamemode:EntityTakeDamage( ent, info )
-	Desc: The entity has received damage
+	Show the search when f1 is pressed
 -----------------------------------------------------------]]
-function GM:EntityTakeDamage( ent, info )
+function GM:ShowHelp( ply )
+
+	ply:SendLua( "hook.Run( 'StartSearch' )" )
+
 end
 
 --[[---------------------------------------------------------
-	Name: gamemode:PlayerHurt( )
-	Desc: Called when a player is hurt.
+	Called once on the player's first spawn
 -----------------------------------------------------------]]
-function GM:PlayerHurt( player, attacker, healthleft, healthtaken )
+function GM:PlayerInitialSpawn( ply, transiton )
+
+	BaseClass.PlayerInitialSpawn( self, ply, transiton )
+
 end
 
 --[[---------------------------------------------------------
-	Name: gamemode:CreateEntityRagdoll( entity, ragdoll )
-	Desc: A ragdoll of an entity has been created
+	A ragdoll of an entity has been created
 -----------------------------------------------------------]]
 function GM:CreateEntityRagdoll( entity, ragdoll )
-end
 
--- Set the ServerName every 30 seconds in case it changes..
--- This is for backwards compatibility only - client can now use GetHostName()
-local function HostnameThink()
-
-	SetGlobalString( "ServerName", GetHostName() )
+	-- Replace the entity with the ragdoll in cleanups etc
+	undo.ReplaceEntity( entity, ragdoll )
+	cleanup.ReplaceEntity( entity, ragdoll )
 
 end
-
-timer.Create( "HostnameThink", 30, 0, HostnameThink )
 
 --[[---------------------------------------------------------
-	Show the default team selection screen
+	Player unfroze an object
 -----------------------------------------------------------]]
-function GM:ShowTeam( ply )
+function GM:PlayerUnfrozeObject( ply, entity, physobject )
 
-	if ( !GAMEMODE.TeamBased ) then return end
+	local effectdata = EffectData()
+	effectdata:SetOrigin( physobject:GetPos() )
+	effectdata:SetEntity( entity )
+	util.Effect( "phys_unfreeze", effectdata, true, true )
 
-	local TimeBetweenSwitches = GAMEMODE.SecondsBetweenTeamSwitches or 10
-	if ( ply.LastTeamSwitch && RealTime() - ply.LastTeamSwitch < TimeBetweenSwitches ) then
-		ply.LastTeamSwitch = ply.LastTeamSwitch + 1
-		ply:ChatPrint( Format( "Please wait %i more seconds before trying to change team again", ( TimeBetweenSwitches - ( RealTime() - ply.LastTeamSwitch ) ) + 1 ) )
-		return
-	end
+end
 
-	-- For clientside see cl_pickteam.lua
-	ply:SendLua( "GAMEMODE:ShowTeam()" )
+--[[---------------------------------------------------------
+	Player froze an object
+-----------------------------------------------------------]]
+function GM:PlayerFrozeObject( ply, entity, physobject )
+
+	if ( DisablePropCreateEffect ) then return end
+
+	local effectdata = EffectData()
+	effectdata:SetOrigin( physobject:GetPos() )
+	effectdata:SetEntity( entity )
+	util.Effect( "phys_freeze", effectdata, true, true )
 
 end
 
 --
--- CheckPassword( steamid, networkid, server_password, password, name )
+-- Who can edit variables?
+-- If you're writing prop protection or something, you'll
+-- probably want to hook or override this function.
 --
--- Called every time a non-localhost player joins the server. steamid is their 64bit
--- steamid. Return false and a reason to reject their join. Return true to allow
--- them to join.
---
-function GM:CheckPassword( steamid, networkid, server_password, password, name )
+function GM:CanEditVariable( ent, ply, key, val, editor )
 
-	-- The server has sv_password set
-	if ( server_password != "" ) then
-
-		-- The joining clients password doesn't match sv_password
-		if ( server_password != password ) then
-			return false
-		end
-
+	-- Only allow admins to edit admin only variables!
+	local isAdmin = ply:IsAdmin() || game.SinglePlayer()
+	if ( editor.AdminOnly && !isAdmin ) then
+		return false
 	end
 
-	--
-	-- Returning true means they're allowed to join the server
-	--
+	-- This entity decides who can edit its variables
+	if ( isfunction( ent.CanEditVariables ) ) then
+		return ent:CanEditVariables( ply )
+	end
+
+	-- default in sandbox is.. anyone can edit anything.
 	return true
 
-end
-
---[[---------------------------------------------------------
-	Name: gamemode:FinishMove( player, movedata )
------------------------------------------------------------]]
-function GM:VehicleMove( ply, vehicle, mv )
-
-	--
-	-- On duck toggle third person view
-	--
-	if ( mv:KeyPressed( IN_DUCK ) && vehicle.SetThirdPersonMode ) then
-		vehicle:SetThirdPersonMode( !vehicle:GetThirdPersonMode() )
-	end
-
-	--
-	-- Adjust the camera distance with the mouse wheel
-	--
-	local iWheel = ply:GetCurrentCommand():GetMouseWheel()
-	if ( iWheel != 0 && vehicle.SetCameraDistance ) then
-		-- The distance is a multiplier
-		-- Actual camera distance = ( renderradius + renderradius * dist )
-		-- so -1 will be zero.. clamp it there.
-		local newdist = math.Clamp( vehicle:GetCameraDistance() - iWheel * 0.03 * ( 1.1 + vehicle:GetCameraDistance() ), -1, 10 )
-		vehicle:SetCameraDistance( newdist )
-	end
-
-end
-
---[[---------------------------------------------------------
-	Name: gamemode:PreUndo( undo )
------------------------------------------------------------]]
-function GM:PreUndo( undo )
-	return true
-end
-
---[[---------------------------------------------------------
-	Name: gamemode:PreUndo( undo )
------------------------------------------------------------]]
-function GM:PostUndo( undo, count )
 end
