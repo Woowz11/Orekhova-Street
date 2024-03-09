@@ -1,0 +1,12 @@
+"deathmatch"
+{
+	"base"		"base"
+	"title"		"Orekhova Street"
+	"maps"		"gm"
+	"menusystem"	"1"
+	
+	"settings"
+	{
+	}
+
+}
